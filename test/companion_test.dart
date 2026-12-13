@@ -72,6 +72,10 @@ class FakeBridge implements CompanionBridge {
   Future<void> openAutostart() async => openedAutostart++;
 
   int shared = 0;
+  final List<bool> tracesCalls = [];
+
+  @override
+  Future<void> setTracesEnabled(bool enabled) async => tracesCalls.add(enabled);
 
   @override
   Future<bool> shareTraces() async {
@@ -107,14 +111,18 @@ void main() {
     clock: () => now,
   );
 
-  CompanionLink newLink(RoundTimer timer, {bool enabled = true}) =>
-      CompanionLink(
-        prefs,
-        timer,
-        enabled: enabled,
-        bridge: bridge,
-        clock: () => now,
-      );
+  CompanionLink newLink(
+    RoundTimer timer, {
+    bool enabled = true,
+    bool traces = true,
+  }) => CompanionLink(
+    prefs,
+    timer,
+    enabled: enabled,
+    traces: traces,
+    bridge: bridge,
+    clock: () => now,
+  );
 
   CompanionEvent ev(CompanionEventKind kind, DateTime at) =>
       CompanionEvent(kind, at);
@@ -328,6 +336,120 @@ void main() {
       expect(link.engaged, isTrue);
     });
 
+    test('«Resultado enviado» para el reloj: tu partida se acabó', () {
+      final timer = newTimer();
+      addTearDown(timer.dispose);
+      final link = newLink(timer);
+      final start = now;
+      now = now.add(const Duration(minutes: 36));
+      link.apply([
+        ev(CompanionEventKind.roundStarted, start),
+        ev(CompanionEventKind.matchResult, now),
+      ]);
+      expect(timer.running, isFalse);
+      expect(timer.remaining, const Duration(minutes: 16));
+      expect(link.roundOver, isTrue);
+    });
+
+    test('acabada la ronda, el reloj de Companion que sigue no lo arranca', () {
+      final timer = newTimer();
+      addTearDown(timer.dispose);
+      final link = newLink(timer);
+      final start = now;
+      now = now.add(const Duration(minutes: 43));
+      // Como en el torneo del 2026-12-13: tras la final, Companion seguía
+      // con su reloj (9 min) y el contador acababa en 0:00.
+      link.apply([
+        ev(CompanionEventKind.roundStarted, start),
+        ev(CompanionEventKind.roundCompleted, now),
+        clock(const Duration(minutes: 8, seconds: 47), now.add(const Duration(seconds: 60))),
+      ]);
+      now = now.add(const Duration(minutes: 10));
+      expect(timer.running, isFalse);
+      expect(timer.remaining, const Duration(minutes: 9));
+      expect(bridge.logs.where((l) => l.$1 == 'event').last.$2['decision'], 'round-over');
+      // Y sigue así al reabrir la app.
+      final again = newLink(timer);
+      expect(again.roundOver, isTrue);
+    });
+
+    test('acabada la ronda, el reloj de una ronda nueva sí lo pone en hora', () {
+      final timer = newTimer();
+      addTearDown(timer.dispose);
+      final link = newLink(timer);
+      final start = now;
+      now = now.add(const Duration(minutes: 45));
+      link.apply([
+        ev(CompanionEventKind.roundStarted, start),
+        ev(CompanionEventKind.roundCompleted, now),
+      ]);
+      // Se perdió el «Ronda iniciada» siguiente (Companion abierta), pero su
+      // pantalla enseña la ronda nueva recién empezada.
+      now = now.add(const Duration(minutes: 5));
+      link.apply([clock(const Duration(minutes: 49, seconds: 59), now)]);
+      expect(link.roundOver, isFalse);
+      expect(timer.running, isTrue);
+      expect(timer.remaining, const Duration(minutes: 49, seconds: 59));
+    });
+
+    test('la duración de ronda se deduce del reloj de Companion', () {
+      Duration at(int m, int s) => Duration(minutes: m, seconds: s);
+      expect(CompanionLink.roundLengthFor(at(49, 59)), const Duration(minutes: 50));
+      expect(CompanionLink.roundLengthFor(at(50, 0)), const Duration(minutes: 50));
+      expect(CompanionLink.roundLengthFor(at(47, 49)), const Duration(minutes: 50));
+      expect(CompanionLink.roundLengthFor(at(52, 40)), const Duration(minutes: 55));
+      expect(CompanionLink.roundLengthFor(at(0, 30)), const Duration(minutes: 5));
+    });
+
+    test('la ronda siguiente dura lo aprendido; al acabar el torneo se olvida', () {
+      final timer = newTimer(); // 52 minutos en Ajustes
+      addTearDown(timer.dispose);
+      final link = newLink(timer);
+      final start = now;
+      now = now.add(const Duration(minutes: 3));
+      // La tienda arrancó su reloj de 50 minutos un poco después.
+      link.apply([
+        ev(CompanionEventKind.roundStarted, start),
+        clock(const Duration(minutes: 49, seconds: 59), now),
+      ]);
+      expect(link.learnedLength, const Duration(minutes: 50));
+      now = now.add(const Duration(minutes: 50));
+      link.apply([
+        ev(CompanionEventKind.roundCompleted, now),
+        ev(CompanionEventKind.roundStarted, now.add(const Duration(seconds: 2))),
+      ]);
+      expect(timer.roundLength, const Duration(minutes: 50));
+      expect(timer.running, isTrue);
+      // Se recuerda al reabrir la app.
+      expect(newLink(timer).learnedLength, const Duration(minutes: 50));
+      now = now.add(const Duration(minutes: 1));
+      link.apply([ev(CompanionEventKind.eventEnded, now)]);
+      expect(link.learnedLength, isNull);
+      // El torneo siguiente empieza con lo de Ajustes.
+      now = now.add(const Duration(days: 7));
+      link.apply([ev(CompanionEventKind.roundStarted, now)]);
+      expect(timer.roundLength, const Duration(minutes: 52));
+    });
+
+    test('una ronda más larga, o vista tarde, aprende lo de esa ronda', () {
+      final timer = newTimer();
+      addTearDown(timer.dispose);
+      final link = newLink(timer);
+      // Ronda 1: 52:40 (55); ronda 2, vista con 47:49: vuelve a 50.
+      link.apply([
+        ev(CompanionEventKind.roundStarted, now),
+        clock(const Duration(minutes: 52, seconds: 40), now.add(const Duration(seconds: 30))),
+      ]);
+      expect(link.learnedLength, const Duration(minutes: 55));
+      now = now.add(const Duration(minutes: 60));
+      link.apply([
+        ev(CompanionEventKind.roundCompleted, now),
+        ev(CompanionEventKind.roundStarted, now.add(const Duration(seconds: 1))),
+        clock(const Duration(minutes: 47, seconds: 49), now.add(const Duration(minutes: 2))),
+      ]);
+      expect(link.learnedLength, const Duration(minutes: 50));
+    });
+
     test('si Companion tiene más tiempo que la ronda, se alarga', () {
       final timer = newTimer();
       addTearDown(timer.dispose);
@@ -402,6 +524,21 @@ void main() {
       link.enabled = false;
       link.trace('app-paused');
       expect(bridge.logs.map((l) => l.$1), ['disabled']);
+    });
+
+    test('sin «Guardar trazas» no se apunta nada', () {
+      final timer = newTimer();
+      addTearDown(timer.dispose);
+      final link = newLink(timer, traces: false);
+      expect(bridge.tracesCalls, [false]);
+      link.apply([ev(CompanionEventKind.roundStarted, now)]);
+      link.trace('app-open');
+      link.enabled = false;
+      expect(bridge.logs, isEmpty);
+      // El reloj sí sigue a Companion.
+      expect(timer.running, isTrue);
+      link.traces = true;
+      expect(bridge.tracesCalls, [false, true]);
     });
 
     test('sync lee los avisos del servicio y se llama cuando cambian', () async {
@@ -650,20 +787,74 @@ void main() {
       expect(bridge.openedAutostart, 1);
     });
 
-    testWidgets('«Enviar trazas» no sale en la versión normal', (tester) async {
+    testWidgets('sin el modo pruebas no salen las trazas', (tester) async {
       await pumpApp(tester);
       await openCompanionSettings(tester);
-      expect(CompanionLink.testBuild, isFalse);
+      expect(find.text('Guardar trazas'), findsNothing);
       expect(find.text('Enviar trazas'), findsNothing);
+      expect(settings.tracesEnabled, isFalse);
       await close(tester);
     });
 
-    testWidgets('en la de prueba, explica qué se manda y abre compartir', (
+    testWidgets('7 toques en la versión encienden el modo pruebas', (
+      tester,
+    ) async {
+      await pumpApp(tester);
+      await tester.tap(find.byTooltip('Ajustes'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Acerca de'));
+      await tester.pumpAndSettle();
+      // PackageInfo no responde en los tests: el texto de la versión está
+      // vacío (' '), pero se toca igual.
+      final version = find.byWidgetPredicate(
+        (w) => w.runtimeType.toString() == '_TestModeTaps',
+      );
+      for (var i = 0; i < 6; i++) {
+        await tester.tap(version);
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(settings.testMode, isFalse);
+      expect(find.text('Te falta 1 toque para activar el modo pruebas.'), findsOne);
+      await tester.tap(version);
+      await tester.pump();
+      expect(settings.testMode, isTrue);
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Partida'));
+      await tester.pumpAndSettle();
+      final save = find.text('Guardar trazas');
+      await tester.scrollUntilVisible(
+        save,
+        200,
+        scrollable: find
+            .ancestor(of: find.text('En pantalla'), matching: find.byType(Scrollable))
+            .first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Enviar trazas'), findsNothing);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(settings.tracesEnabled, isTrue);
+      expect(link.traces, isTrue);
+      expect(find.text('Enviar trazas'), findsOneWidget);
+      // Al apagar el modo pruebas se apagan las trazas.
+      settings.testMode = false;
+      await tester.pumpAndSettle();
+      expect(settings.tracesEnabled, isFalse);
+      expect(link.traces, isFalse);
+      expect(bridge.tracesCalls.last, isFalse);
+      await close(tester);
+    });
+
+    testWidgets('con trazas, explica qué se manda y abre compartir', (
       tester,
     ) async {
       final timer = newTimer();
       addTearDown(timer.dispose);
-      final settings = AppSettings(prefs);
+      final settings = AppSettings(prefs)
+        ..testMode = true
+        ..tracesEnabled = true;
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
@@ -672,7 +863,6 @@ void main() {
                 CompanionSettings(
                   settings: settings,
                   link: newLink(timer),
-                  showSendTraces: true,
                 ),
               ],
             ),

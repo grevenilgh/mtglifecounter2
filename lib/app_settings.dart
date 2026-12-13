@@ -47,6 +47,8 @@ class AppSettings extends ChangeNotifier {
     _chessEnabled =
         _prefs.getBool(_kChessEnabled) ?? _timerMode == TimerMode.chess;
     _companionEnabled = _prefs.getBool(_kCompanionEnabled) ?? false;
+    _testMode = _prefs.getBool(_kTestMode) ?? false;
+    _tracesEnabled = _testMode && (_prefs.getBool(_kTracesEnabled) ?? false);
     _showStepper = _prefs.getBool(_kShowStepper) ?? false;
     _showHistory = _prefs.getBool(_kShowHistory) ?? true;
     _welcomeDone = _prefs.getBool(_kWelcomeDone) ?? false;
@@ -110,6 +112,8 @@ class AppSettings extends ChangeNotifier {
   static const _kTimerVibrate = 'timerVibrate';
   static const _kChessEnabled = 'chessEnabled';
   static const _kCompanionEnabled = 'companionEnabled';
+  static const _kTestMode = 'testMode';
+  static const _kTracesEnabled = 'tracesEnabled';
 
   /// Límites de la duración de la ronda, en minutos. Para probar el final
   /// de la ronda en el móvil sin esperar 5 minutos, una compilación con
@@ -154,6 +158,8 @@ class AppSettings extends ChangeNotifier {
   late bool _timerVibrate;
   late bool _chessEnabled;
   late bool _companionEnabled;
+  late bool _testMode;
+  late bool _tracesEnabled;
   late bool _animations;
   TimeUpStyle? _timeUpStyle;
   late bool _timeUpStays;
@@ -377,6 +383,28 @@ class AppSettings extends ChangeNotifier {
   set companionEnabled(bool value) {
     _companionEnabled = value;
     _prefs.setBool(_kCompanionEnabled, value);
+    notifyListeners();
+  }
+
+  /// Modo pruebas, escondido como el de desarrollador de Android: se
+  /// enciende y apaga tocando 7 veces la versión en «Acerca de». Encendido,
+  /// Ajustes enseña «Guardar trazas»; al apagarlo se apagan también.
+  bool get testMode => _testMode;
+
+  set testMode(bool value) {
+    _testMode = value;
+    _prefs.setBool(_kTestMode, value);
+    if (!value) tracesEnabled = false;
+    notifyListeners();
+  }
+
+  /// «Guardar trazas» (solo en modo pruebas): sin esto no se apunta nada de
+  /// lo que se ve de Companion (`companion.dart`, CompanionDebug.kt).
+  bool get tracesEnabled => _tracesEnabled;
+
+  set tracesEnabled(bool value) {
+    _tracesEnabled = value && _testMode;
+    _prefs.setBool(_kTracesEnabled, _tracesEnabled);
     notifyListeners();
   }
 

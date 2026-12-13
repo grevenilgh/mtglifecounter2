@@ -62,7 +62,12 @@ Future<void> main() async {
 
   // Solo en Android: el reloj puede seguir los avisos de ronda de Companion.
   final companion = CompanionLink.supported
-      ? CompanionLink(prefs, timer, enabled: settings.companionEnabled)
+      ? CompanionLink(
+          prefs,
+          timer,
+          enabled: settings.companionEnabled,
+          traces: settings.tracesEnabled,
+        )
       : null;
 
   runApp(
@@ -224,7 +229,9 @@ class _MyHomePageState extends State<MyHomePage> with WidgetsBindingObserver {
     // Sin el reloj de ajedrez activado en Ajustes no puede quedar uno (al
     // abrir la app o al quitarlo): vuelve a lo de por defecto.
     if (widget.timer.chess && !settings.chessEnabled) widget.timer.reset();
-    widget.companion?.enabled = settings.companionEnabled;
+    widget.companion
+      ?..enabled = settings.companionEnabled
+      ..traces = settings.tracesEnabled;
     // El icono del lanzador sigue a la skin.
     if (settings.skinId != _iconSkin) {
       _iconSkin = settings.skinId;

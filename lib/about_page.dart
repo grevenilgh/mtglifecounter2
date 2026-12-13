@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:mtglifecounter/app_settings.dart';
 import 'package:mtglifecounter/settings_page.dart';
 import 'package:mtglifecounter/updater.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -8,12 +9,15 @@ import 'package:url_launcher/url_launcher.dart';
 /// fans es la traducción del texto que pide la Política de contenido de fans
 /// de Wizards of the Coast; si se cambia, que siga diciendo lo mismo.
 class AboutPage extends StatelessWidget {
-  const AboutPage({super.key, this.updater});
+  const AboutPage({super.key, this.updater, this.settings});
 
   static const String appName = 'MTG Life Counter';
 
   /// Si lo hay (solo en Android), sale lo de buscar e instalar versiones.
   final Updater? updater;
+
+  /// Para el modo pruebas: 7 toques en la versión lo encienden o apagan.
+  final AppSettings? settings;
 
   @override
   Widget build(BuildContext context) {
@@ -41,9 +45,12 @@ class AboutPage extends StatelessWidget {
               const SizedBox(height: 2),
               FutureBuilder<PackageInfo>(
                 future: PackageInfo.fromPlatform(),
-                builder: (context, snapshot) => Text(
-                  snapshot.hasData ? versionLabel(snapshot.data!) : ' ',
-                  style: const TextStyle(color: kMutedText, fontSize: 14),
+                builder: (context, snapshot) => _TestModeTaps(
+                  settings: settings,
+                  child: Text(
+                    snapshot.hasData ? versionLabel(snapshot.data!) : ' ',
+                    style: const TextStyle(color: kMutedText, fontSize: 14),
+                  ),
                 ),
               ),
               const SizedBox(height: 14),
@@ -107,6 +114,66 @@ class AboutPage extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Modo pruebas, escondido como el de desarrollador de Android: 7 toques
+/// seguidos en la versión lo encienden (o lo apagan). Desde el tercero dice
+/// cuántos faltan.
+class _TestModeTaps extends StatefulWidget {
+  const _TestModeTaps({required this.settings, required this.child});
+
+  static const int taps = 7;
+
+  final AppSettings? settings;
+  final Widget child;
+
+  @override
+  State<_TestModeTaps> createState() => _TestModeTapsState();
+}
+
+class _TestModeTapsState extends State<_TestModeTaps> {
+  int _count = 0;
+  DateTime? _last;
+
+  void _tap() {
+    final settings = widget.settings;
+    if (settings == null) return;
+    final now = DateTime.now();
+    // Seguidos: con más de 2 s entre uno y otro se empieza de nuevo.
+    if (_last == null || now.difference(_last!) > const Duration(seconds: 2)) {
+      _count = 0;
+    }
+    _last = now;
+    _count++;
+    final left = _TestModeTaps.taps - _count;
+    final on = settings.testMode;
+    String? message;
+    if (left == 0) {
+      _count = 0;
+      settings.testMode = !on;
+      message = on
+          ? 'Modo pruebas desactivado: ya no se guardan trazas.'
+          : 'Modo pruebas activado: en Ajustes → Partida sale «Guardar '
+                'trazas».';
+    } else if (_count >= 3) {
+      message =
+          'Te ${left == 1 ? 'falta 1 toque' : 'faltan $left toques'} para '
+          '${on ? 'quitar' : 'activar'} el modo pruebas.';
+    }
+    if (message == null) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
+      );
+  }
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+    behavior: HitTestBehavior.opaque,
+    onTap: _tap,
+    child: widget.child,
+  );
 }
 
 /// «Versión 2.0.0 (57)»: el nombre y el número de compilación, que es el

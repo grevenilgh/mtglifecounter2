@@ -152,6 +152,9 @@ class CompanionListener : NotificationListenerService() {
             "round_started" to listOf("ronda iniciada", "round started", "round has started"),
             "round_completed" to listOf("ronda completada", "round completed", "round complete", "round ended"),
             "event_started" to listOf("evento empezado", "event started", "event has started"),
+            // Se ha acabado tu partida (visto en un torneo de tienda el
+            // 2026-12-13, antes del «Ronda completada» de todos).
+            "match_result" to listOf("resultado enviado", "match result submitted", "result submitted"),
             "event_ended" to listOf(
                 "evento finalizado", "evento terminado", "evento acabado", "evento completado",
                 "evento concluido", "event ended", "event has ended", "event complete",

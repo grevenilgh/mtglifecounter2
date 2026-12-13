@@ -17,12 +17,33 @@ import java.io.File
  * uno con su `src`.
  *
  * Va en Android/data/<paquete>/files/companion_debug.jsonl, una línea JSON
- * por cosa, y se baja con `adb pull`. Al pasar de [MAX_BYTES] se guarda el
- * anterior como .1 (no se borra lo de un torneo a medias).
+ * por cosa, y se baja con `adb pull` o se manda con «Enviar trazas». Solo se
+ * apunta con «Guardar trazas» activado (modo pruebas, archivo [ON]). Cada
+ * archivo llega como mucho a [MAX_BYTES]: entonces se guarda como .1 (y se
+ * tira el .1 de antes), así que hay de 10 a 20 MB de cada uno; en un torneo
+ * de 4 rondas se guardaron 0,75 MB de pantallas, así que caben de 13 a 26.
  */
 object CompanionDebug {
     private const val FILE = "companion_debug.jsonl"
-    private const val MAX_BYTES = 20L * 1024 * 1024
+    private const val MAX_BYTES = 10L * 1024 * 1024
+    private const val ON = "traces_on"
+    private val FILES = listOf("companion_log.jsonl", "companion_screen.jsonl", FILE)
+
+    fun isOn(context: Context) = File(context.filesDir, ON).exists()
+
+    /** Lo enciende MainActivity con «Guardar trazas»; apagado, borra lo apuntado. */
+    fun setOn(context: Context, on: Boolean) {
+        val flag = File(context.filesDir, ON)
+        if (on) {
+            flag.createNewFile()
+            return
+        }
+        // Solo al apagarlas (no cada vez que se abre la app sin ellas: lo de
+        // la APK de prueba anterior se queda hasta que se mande).
+        if (!flag.delete()) return
+        val dir = context.getExternalFilesDir(null) ?: context.filesDir
+        FILES.flatMap { listOf(it, "$it.1") }.forEach { File(dir, it).delete() }
+    }
 
     @Synchronized
     fun log(context: Context, src: String, ev: String, data: JSONObject = JSONObject()) {
@@ -71,7 +92,7 @@ object CompanionDebug {
     }
 
     /**
-     * APK DE PRUEBA («Enviar trazas»): junta los registros en un zip y abre el
+     * «Enviar trazas» (modo pruebas): junta los registros en un zip y abre el
      * menú de compartir de Android, sin destinatario (quien lo manda sabe a
      * quién). En las pantallas de Companion los nombres de los jugadores se
      * cambian por «[nombre]»: no hacen falta y son de otra gente.
@@ -87,8 +108,7 @@ object CompanionDebug {
             z.putNextEntry(java.util.zip.ZipEntry("info.txt"))
             z.write(info(activity).toByteArray())
             z.closeEntry()
-            val names = listOf("companion_log.jsonl", "companion_screen.jsonl", "companion_debug.jsonl")
-            for (name in names.flatMap { listOf("$it.1", it) }) {
+            for (name in FILES.flatMap { listOf("$it.1", it) }) {
                 val file = File(dir, name)
                 if (!file.exists()) continue
                 z.putNextEntry(java.util.zip.ZipEntry(name))
@@ -187,6 +207,8 @@ object CompanionDebug {
      */
     @Synchronized
     fun append(context: Context, name: String, o: JSONObject) {
+        // Sin «Guardar trazas» (modo pruebas) no se apunta nada.
+        if (!isOn(context)) return
         try {
             val dir = context.getExternalFilesDir(null) ?: context.filesDir
             val file = File(dir, name)

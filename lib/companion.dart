@@ -14,6 +14,10 @@ enum CompanionEventKind {
   /// «Ronda completada»: el organizador cerró la ronda.
   roundCompleted('round_completed'),
 
+  /// «Resultado enviado»: se ha acabado tu partida (llega antes que el
+  /// «Ronda completada» de todos).
+  matchResult('match_result'),
+
   /// «Event Ended»: se acabó el torneo. Llega justo después del último
   /// «Ronda completada» (visto en un torneo de prueba con emuladores).
   eventEnded('event_ended'),
@@ -90,9 +94,12 @@ abstract class CompanionBridge {
   /// móvil (`companion_debug.jsonl`), para analizar un torneo.
   Future<void> log(String ev, Map<String, Object?> data);
 
-  /// APK DE PRUEBA: junta las trazas en un zip (con los nombres de los
-  /// jugadores tapados) y abre el menú de compartir de Android. Devuelve si
-  /// se ha podido.
+  /// «Guardar trazas» (modo pruebas): enciende o apaga lo que el servicio
+  /// apunta de Companion. Apagado, borra lo apuntado.
+  Future<void> setTracesEnabled(bool enabled);
+
+  /// Junta las trazas en un zip (con los nombres de los jugadores tapados) y
+  /// abre el menú de compartir de Android. Devuelve si se ha podido.
   Future<bool> shareTraces();
 
   /// Se llama cuando el servicio apunta un aviso nuevo (con la app abierta).
@@ -157,6 +164,10 @@ class AndroidCompanionBridge implements CompanionBridge {
       _call<void>('log', {'ev': ev, 'data': data});
 
   @override
+  Future<void> setTracesEnabled(bool enabled) =>
+      _call<void>('setTracesEnabled', enabled);
+
+  @override
   Future<bool> shareTraces() async =>
       await _call<bool>('shareTraces') ?? false;
 
@@ -202,10 +213,17 @@ class AndroidCompanionBridge implements CompanionBridge {
 ///   pone en marcha desde la hora del aviso: si la app se abre tarde, ya ha
 ///   corrido ese rato. El de ajedrez solo se reinicia: lo arranca la primera
 ///   pulsación.
-/// * «Ronda completada» lo para.
+/// * «Resultado enviado» (se acabó tu partida) y «Ronda completada» lo paran.
 /// * Con el permiso de accesibilidad (opcional), cada vez que la pantalla de
 ///   Companion enseña su reloj en marcha, el de la app se pone en hora con
-///   él ([RoundTimer.follow]).
+///   él ([RoundTimer.follow]). Es el reloj oficial: en un torneo de tienda el
+///   organizador lo arrancó hasta 14 minutos después del aviso de la ronda.
+///   Con la ronda acabada ([roundOver]) el de Companion sigue corriendo para
+///   las demás mesas: solo cuenta si es de una ronda nueva (al menos
+///   [newRoundMargin] por encima de lo que se quedó el de la app).
+/// * De su reloj se deduce lo que duran las rondas del torneo
+///   ([learnedLength]), y cada «Ronda iniciada» usa eso en vez de lo de
+///   Ajustes.
 /// * «Event Ended» suelta el evento (el reloj se queda como lo dejó la última
 ///   ronda, parado). Si ese aviso no llega, se suelta solo a las [idleLimit]
 ///   sin avisos.
@@ -222,17 +240,24 @@ class CompanionLink extends ChangeNotifier {
     this._prefs,
     this._timer, {
     bool enabled = false,
+    bool traces = false,
     CompanionBridge? bridge,
     DateTime Function()? clock,
   }) : bridge = bridge ?? AndroidCompanionBridge(),
        _clock = clock ?? DateTime.now,
-       _enabled = enabled {
+       _enabled = enabled,
+       _traces = traces {
+    this.bridge.setTracesEnabled(traces);
     // La lectura de la pantalla va con el mismo interruptor: funciona si
     // además se da el permiso de accesibilidad.
     this.bridge.setScreenEnabled(enabled);
     _lastSeen = _date(_prefs.getInt(_kLastSeen));
     _lastEvent = _date(_prefs.getInt(_kLastEvent));
     _detached = _prefs.getBool(_kDetached) ?? false;
+    _roundOver = _prefs.getBool(_kRoundOver) ?? false;
+    final learned = _prefs.getInt(_kLearned);
+    _learned = learned == null ? null : Duration(minutes: learned);
+    _roundMax = Duration(milliseconds: _prefs.getInt(_kRoundMax) ?? 0);
     this.bridge.onChanged = () => sync('changed');
     // Que el servicio esté como dice Ajustes. Lo que llegó con la app cerrada
     // se aplica con el primer [sync].
@@ -250,6 +275,22 @@ class CompanionLink extends ChangeNotifier {
   static const _kLastSeen = 'companionLastSeen';
   static const _kLastEvent = 'companionLastEvent';
   static const _kDetached = 'companionDetached';
+  static const _kRoundOver = 'companionRoundOver';
+  static const _kLearned = 'companionRoundMinutes';
+  static const _kRoundMax = 'companionRoundMax';
+
+  /// La duración de ronda que se deduce de una lectura del reloj de
+  /// Companion: hacia arriba, al minuto y luego a 5 minutos (las rondas son
+  /// de 50, 55, 60…). 49:59 y 47:49 dan 50; 52:40 da 55.
+  static Duration roundLengthFor(Duration left) {
+    final minutes = (left.inSeconds + 59) ~/ 60;
+    final rounded = ((minutes + 4) ~/ 5) * 5;
+    return Duration(minutes: rounded.clamp(5, 120));
+  }
+
+  /// Con la ronda acabada, cuánto tiene que tener de más el reloj de
+  /// Companion que lo que se quedó el de la app para ser de una ronda nueva.
+  static const Duration newRoundMargin = Duration(minutes: 2);
 
   final SharedPreferences _prefs;
   final RoundTimer _timer;
@@ -262,6 +303,27 @@ class CompanionLink extends ChangeNotifier {
   // El último aviso del evento de ahora.
   DateTime? _lastEvent;
   bool _detached = false;
+  bool _roundOver = false;
+  // La duración de ronda de este torneo, aprendida de su reloj, y lo más
+  // alto que se le ha visto en la ronda de ahora.
+  Duration? _learned;
+  Duration _roundMax = Duration.zero;
+
+  /// Tu partida o la ronda se ha acabado y aún no ha empezado otra.
+  bool get roundOver => _roundOver;
+
+  /// La duración de ronda de este torneo deducida del reloj de Companion
+  /// ([roundLengthFor] de lo más alto visto en la última ronda), o null si
+  /// aún no se ha visto. Cada «Ronda iniciada» la usa en vez de la de Ajustes
+  /// (que no se toca); se olvida al acabar el torneo.
+  Duration? get learnedLength => _learned;
+
+  void _forgetEvent() {
+    _detached = false;
+    _roundOver = false;
+    _learned = null;
+    _roundMax = Duration.zero;
+  }
 
   static DateTime? _date(int? ms) =>
       ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms);
@@ -280,19 +342,26 @@ class CompanionLink extends ChangeNotifier {
       _lastSeen = _clock();
     } else {
       _lastEvent = null;
-      _detached = false;
+      _forgetEvent();
     }
     _save();
     // Apagado no se apunta nada: se deja escrito antes.
-    if (!value) bridge.log('disabled', const {});
+    if (!value && _traces) bridge.log('disabled', const {});
     trace('enabled');
     notifyListeners();
   }
 
-  /// APK DE PRUEBA para otros jugadores: solo en una compilación con
-  /// `--dart-define=TRACES=true` sale en Ajustes «Enviar trazas». La versión
-  /// publicada no lo lleva.
-  static const bool testBuild = bool.fromEnvironment('TRACES');
+  bool _traces;
+
+  /// «Guardar trazas» (modo pruebas, `AppSettings.tracesEnabled`): sin esto
+  /// no se apunta nada, ni aquí ni en el servicio de Android.
+  bool get traces => _traces;
+
+  set traces(bool value) {
+    if (value == _traces) return;
+    _traces = value;
+    bridge.setTracesEnabled(value);
+  }
 
   /// Hay un evento de Companion en marcha (un aviso hace menos de
   /// [idleLimit]), enganchado o no.
@@ -356,14 +425,14 @@ class CompanionLink extends ChangeNotifier {
       // Se acabó el torneo: ya no hay evento (y el siguiente se engancha).
       if (event.kind == CompanionEventKind.eventEnded) {
         _lastEvent = null;
-        _detached = false;
+        _forgetEvent();
         traceEvent('applied');
         continue;
       }
       final last = _lastEvent;
       // Un evento nuevo vuelve a engancharse aunque el anterior se soltara.
       if (last == null || event.at.difference(last) >= idleLimit) {
-        _detached = false;
+        _forgetEvent();
       }
       _lastEvent = event.at;
       if (_detached) {
@@ -375,13 +444,39 @@ class CompanionLink extends ChangeNotifier {
         case CompanionEventKind.eventEnded:
           break;
         case CompanionEventKind.roundStarted:
+          _roundOver = false;
+          _roundMax = Duration.zero;
           _timer.reset();
+          // La duración de este torneo, si ya se ha visto su reloj.
+          final learned = _learned;
+          if (learned != null && !_timer.chess) _timer.setRoundLength(learned);
           _timer.startFrom(event.at);
+        case CompanionEventKind.matchResult:
         case CompanionEventKind.roundCompleted:
+          _roundOver = true;
           _timer.pause();
         case CompanionEventKind.screenClock:
           final left = event.left;
-          if (left != null) _timer.follow(left, event.at);
+          if (left == null) break;
+          // Acabada la ronda, el de Companion sigue corriendo para las
+          // demás mesas (en el torneo del 2026-12-13 volvió a poner en
+          // marcha el contador hasta 0:00): solo vale el de una ronda nueva,
+          // que empieza bastante más arriba de donde se quedó el de la app.
+          if (_roundOver) {
+            if (left <= _timer.remaining + newRoundMargin) {
+              traceEvent('round-over');
+              continue;
+            }
+            _roundOver = false;
+            _roundMax = Duration.zero;
+          }
+          // Lo más alto visto en la ronda dice lo que dura (en la ronda
+          // recién arrancada, 49:59: 50 minutos).
+          if (left > _roundMax) {
+            _roundMax = left;
+            _learned = roundLengthFor(left);
+          }
+          _timer.follow(left, event.at);
       }
       traceEvent('applied');
     }
@@ -403,12 +498,13 @@ class CompanionLink extends ChangeNotifier {
   /// Apunta [ev] en el registro de diagnóstico del móvil con el estado del
   /// reloj y del enganche. Se usa también al abrir la app y volver a ella.
   void trace(String ev, [Map<String, Object?> data = const {}]) {
-    if (!_enabled) return;
+    if (!_enabled || !_traces) return;
     bridge.log(ev, {
       ...data,
       'timer': _timerState(),
       'inEvent': inEvent,
       'attached': attached,
+      'learnedMin': _learned?.inMinutes,
     });
   }
 
@@ -419,6 +515,12 @@ class CompanionLink extends ChangeNotifier {
     setDate(_kLastSeen, _lastSeen);
     setDate(_kLastEvent, _lastEvent);
     _prefs.setBool(_kDetached, _detached);
+    _prefs.setBool(_kRoundOver, _roundOver);
+    final learned = _learned;
+    learned == null
+        ? _prefs.remove(_kLearned)
+        : _prefs.setInt(_kLearned, learned.inMinutes);
+    _prefs.setInt(_kRoundMax, _roundMax.inMilliseconds);
   }
 
   @override

@@ -75,6 +75,10 @@ class MainActivity : FlutterActivity() {
                         result.success(null)
                     }
                     // APK de prueba: el zip de las trazas, para compartirlo.
+                    "setTracesEnabled" -> {
+                        CompanionDebug.setOn(this, call.arguments == true)
+                        result.success(null)
+                    }
                     "shareTraces" -> {
                         try {
                             CompanionDebug.share(this)

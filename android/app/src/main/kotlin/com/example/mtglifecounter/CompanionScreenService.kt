@@ -66,6 +66,8 @@ class CompanionScreenService : AccessibilityService() {
         val now = System.currentTimeMillis()
         // Cada ventana de Companion que se abre: cuándo la tenías delante.
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            // Otra ventana: su reloj se vuelve a comprobar desde el principio.
+            seenLeft = -1L
             CompanionDebug.log(
                 this, "screen", "window",
                 JSONObject()
@@ -127,6 +129,9 @@ class CompanionScreenService : AccessibilityService() {
     private var sentAt = 0L
     private var lastDecision: String? = null
 
+    // Desde cuándo las lecturas bajan al ritmo de los segundos sin saltos.
+    private var steadySince = 0L
+
     // Los textos del reloj ([TIMER_TEXT_IDS]: «timerTimeLeft» de la pantalla
     // de la partida del jugador, que en un torneo de tienda (EventLink) lleva
     // «52:18» y en uno montado desde la app va vacío, y «countDownTimer» del
@@ -168,15 +173,32 @@ class CompanionScreenService : AccessibilityService() {
         seenLeft = left
         seenAt = now
         trace.put("left", left).put("prevLeft", prevLeft).put("passed", now - prevAt)
-        if (prevLeft < 0) return decide("first-read")
+        if (prevLeft < 0) {
+            steadySince = now
+            return decide("first-read")
+        }
         if (left <= 0) return decide("zero")
         if (left == prevLeft) return decide("still")
-        if (left > prevLeft) return decide("going-up")
+        if (left > prevLeft) {
+            steadySince = now
+            return decide("going-up")
+        }
         // Ha bajado lo mismo que ha pasado (con un par de segundos de margen).
         val drop = prevLeft - left
         val passed = now - prevAt
-        if (passed > 30_000) return decide("stale")
-        if (kotlin.math.abs(drop - passed) > 2_000) return decide("jump")
+        if (passed > 30_000) {
+            steadySince = now
+            return decide("stale")
+        }
+        if (kotlin.math.abs(drop - passed) > 2_000) {
+            steadySince = now
+            return decide("jump")
+        }
+        // Al abrirla, Companion enseña un momento el tiempo que tenía
+        // guardado, bajando, y luego salta al bueno (en el torneo del
+        // 2026-12-13: 15:14 en vez de 47:48). Solo se manda tras [STEADY_MS]
+        // de lecturas que bajan al ritmo de los segundos, sin saltos.
+        if (now - steadySince < STEADY_MS) return decide("settling")
         // Ya enviado y sigue cuadrando: no se repite más que cada minuto.
         val expected = sentLeft - (now - sentAt)
         if (sentLeft >= 0 && now - sentAt < 60_000 &&
@@ -242,6 +264,8 @@ class CompanionScreenService : AccessibilityService() {
     companion object {
         private const val SAME_SCREEN_MS = 15_000L
         private const val WALK_MS = 15_000L
+        // El valor viejo duró como mucho 2 s en el torneo del 2026-12-13.
+        private const val STEADY_MS = 3_000L
         private val CLOCK = Regex("""^\s*(\d{1,3}):(\d{2})\s*$""")
 
         // Los nombres internos del sitio del reloj de la ronda, vistos en un

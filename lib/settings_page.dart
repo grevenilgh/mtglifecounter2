@@ -104,7 +104,8 @@ class SettingsPage extends StatelessWidget {
                   tooltip: 'Acerca de',
                   onPressed: () => Navigator.of(context).push(
                     MaterialPageRoute<void>(
-                      builder: (_) => AboutPage(updater: updater),
+                      builder: (_) =>
+                          AboutPage(updater: updater, settings: settings),
                     ),
                   ),
                 ),
@@ -1230,14 +1231,10 @@ class CompanionSettings extends StatefulWidget {
     super.key,
     required this.settings,
     required this.link,
-    @visibleForTesting this.showSendTraces = false,
   });
 
   final AppSettings settings;
   final CompanionLink link;
-
-  /// Para los tests: «Enviar trazas» sin compilar la APK de prueba.
-  final bool showSendTraces;
 
   @override
   State<CompanionSettings> createState() => _CompanionSettingsState();
@@ -1312,7 +1309,7 @@ class _CompanionSettingsState extends State<CompanionSettings>
     if (go) await widget.link.bridge.openScreenAccess();
   }
 
-  // APK de prueba: antes de compartir se dice qué se manda.
+  // Modo pruebas: antes de compartir se dice qué se manda.
   Future<void> _sendTraces() async {
     final go = await showThemedConfirm(
       context,
@@ -1434,17 +1431,30 @@ class _CompanionSettingsState extends State<CompanionSettings>
             child: const Text('Inicio automático'),
           ),
         ],
-        // Solo en la APK de prueba que se pasa a otros jugadores.
-        if (CompanionLink.testBuild || widget.showSendTraces) ...[
-          const _Help(
-            'Versión de prueba: tras un torneo (o a mitad), manda lo que ha '
-            'visto la app para ayudar a afinarla.',
+        // Modo pruebas (7 toques en la versión de «Acerca de»): sin él, ni se
+        // ve ni se guarda nada.
+        if (widget.settings.testMode) ...[
+          SettingsSwitch(
+            title: 'Guardar trazas',
+            badge: 'PRUEBAS',
+            subtitle:
+                'Apunta lo que ve la app de Companion (sus avisos y '
+                'pantallas) y lo que hace el reloj, para ayudar a afinarla. '
+                'Ocupa como mucho unos 60 MB (caben más de 10 torneos) y '
+                'apagado se borra.',
+            value: widget.settings.tracesEnabled,
+            onChanged: (v) => widget.settings.tracesEnabled = v,
           ),
-          TextButton.icon(
-            onPressed: _sendTraces,
-            icon: const Icon(Icons.send_outlined),
-            label: const Text('Enviar trazas'),
-          ),
+          if (widget.settings.tracesEnabled) ...[
+            const _Help(
+              'Tras un torneo (o a mitad), manda lo que ha visto la app.',
+            ),
+            TextButton.icon(
+              onPressed: _sendTraces,
+              icon: const Icon(Icons.send_outlined),
+              label: const Text('Enviar trazas'),
+            ),
+          ],
         ],
       ],
     );
