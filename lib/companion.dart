@@ -340,6 +340,7 @@ class CompanionLink extends ChangeNotifier {
     bridge.setScreenEnabled(value);
     if (value) {
       _lastSeen = _clock();
+      checkAccess();
     } else {
       _lastEvent = null;
       _forgetEvent();
@@ -387,10 +388,28 @@ class CompanionLink extends ChangeNotifier {
     notifyListeners();
   }
 
+  bool? _hasAccess;
+
+  /// Activado pero sin el acceso a notificaciones: no le llega ningún aviso
+  /// de Companion. El reloj de la barra lo dice con una cadena rota (en un
+  /// torneo, un Motorola lo tuvo así todo el día sin enterarse: solo se veía
+  /// en Ajustes).
+  bool get needsAccess => _enabled && _hasAccess == false;
+
+  /// Mira si sigue el acceso a notificaciones. Se llama con cada [sync] (al
+  /// abrir la app y al volver a ella, también de darlo en Android).
+  Future<void> checkAccess() async {
+    final access = await bridge.hasAccess();
+    if (access == _hasAccess) return;
+    _hasAccess = access;
+    notifyListeners();
+  }
+
   /// Lee los avisos nuevos y se los aplica al reloj. Se llama al abrir la
   /// app, al volver a ella y cuando el servicio apunta uno.
   Future<void> sync([String why = 'sync']) async {
     if (!_enabled) return;
+    await checkAccess();
     final events = await bridge.events();
     trace(why, {'events': events.length});
     apply(events);

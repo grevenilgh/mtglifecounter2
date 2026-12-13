@@ -71,6 +71,12 @@ class MainActivity : FlutterActivity() {
                             data.put("notifAccess", CompanionDebug.notifAccess(this))
                             data.put("screenAccess", CompanionDebug.screenAccess(this))
                         }
+                        // La batería a lo largo del día, aunque no llegue
+                        // ningún aviso de Companion (un Motorola sin el acceso
+                        // a notificaciones no dejó ni un dato de batería).
+                        if (ev in setOf("app-open", "app-resumed", "app-paused")) {
+                            data.put("battery", CompanionDebug.battery(this) ?: org.json.JSONObject.NULL)
+                        }
                         CompanionDebug.log(this, "app", ev, data)
                         result.success(null)
                     }

@@ -43,6 +43,10 @@ class TimerButton extends StatelessWidget {
         listenable: Listenable.merge([timer, ?companion]),
         builder: (context, _) {
           final linked = companion?.engaged ?? false;
+          // «Eventos de Companion» activado sin el acceso a notificaciones:
+          // no llegará ningún aviso. Cadena rota, para verlo antes del torneo
+          // (o si Android quita el acceso a mitad, aunque esté enganchado).
+          final noAccess = companion?.needsAccess ?? false;
           // En el reloj de ajedrez la barra se pone roja cuando se les ha
           // acabado a los dos.
           final chess = timer.chess;
@@ -80,12 +84,16 @@ class TimerButton extends StatelessWidget {
           final label = timerLabel(timer);
           return Semantics(
             button: true,
-            label: switch (timer.mode) {
-              TimerMode.stopwatch => 'Cronómetro: $label',
-              TimerMode.chess => 'Reloj de ajedrez, lo que queda: $label',
-              TimerMode.countdown when finished => 'Se acabó el tiempo',
-              TimerMode.countdown => 'Temporizador de ronda: $label',
-            },
+            label:
+                (noAccess
+                    ? 'Falta el acceso a notificaciones de Companion. '
+                    : '') +
+                switch (timer.mode) {
+                  TimerMode.stopwatch => 'Cronómetro: $label',
+                  TimerMode.chess => 'Reloj de ajedrez, lo que queda: $label',
+                  TimerMode.countdown when finished => 'Se acabó el tiempo',
+                  TimerMode.countdown => 'Temporizador de ronda: $label',
+                },
             child: GestureDetector(
               onTap: onTap,
               child: Container(
@@ -119,7 +127,9 @@ class TimerButton extends StatelessWidget {
                     // Enganchado a Companion (arranca y se para solo), la
                     // cadena en lugar del icono de siempre, para no
                     // ensanchar la barra.
-                    if (linked)
+                    if (noAccess)
+                      Icon(Icons.link_off_rounded, size: 18, color: foreground)
+                    else if (linked)
                       Icon(Icons.link_rounded, size: 18, color: foreground)
                     else if (paused)
                       Icon(Icons.pause_rounded, size: 18, color: foreground)
@@ -451,6 +461,10 @@ class _TimerSheet extends StatelessWidget {
                     ],
                     // En un evento de Companion: si el reloj lo sigue, y
                     // soltarlo (o volver a engancharlo).
+                    if (companion case final link? when link.needsAccess) ...[
+                      const SizedBox(height: 16),
+                      _CompanionAccessRow(link: link, style: style),
+                    ],
                     if (companion case final link? when link.inEvent) ...[
                       const SizedBox(height: 16),
                       _CompanionRow(link: link, style: style),
@@ -537,6 +551,52 @@ class _CompanionRow extends StatelessWidget {
         Switch(
           value: on,
           onChanged: (v) => link.attached = v,
+        ),
+      ],
+    );
+  }
+}
+
+/// En la hoja del reloj, con «Eventos de Companion» activado y sin el acceso
+/// a notificaciones: qué pasa y el botón para darlo.
+class _CompanionAccessRow extends StatelessWidget {
+  const _CompanionAccessRow({required this.link, required this.style});
+
+  final CompanionLink link;
+  final ThemedStyle style;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Icon(Icons.link_off_rounded, color: style.ink),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Companion no puede avisar',
+                    style: style.titleStyle.copyWith(fontSize: 16),
+                  ),
+                  Text(
+                    'Falta el acceso a notificaciones: el reloj no arrancará '
+                    'solo con las rondas.',
+                    style: style.bodyStyle.copyWith(fontSize: 13),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        style.button(
+          'Dar acceso',
+          kind: ButtonKind.plain,
+          onTap: link.bridge.openAccess,
         ),
       ],
     );

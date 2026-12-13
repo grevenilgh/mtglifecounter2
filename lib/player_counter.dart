@@ -414,7 +414,7 @@ class _CardBands extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final copies = max(2, (constraints.maxWidth / length).ceil());
+        final copies = (constraints.maxWidth / length).ceil().clamp(2, 20);
         return Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [for (var i = 0; i < copies; i++) half(mirror: i.isOdd)],

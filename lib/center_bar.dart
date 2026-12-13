@@ -428,8 +428,14 @@ class _DualTextBox extends CustomPainter {
     layer(dual.line.dualRim, _line);
     layer(edge, _edge);
     // El último cuadrado es el que ya no deja sitio a otro entero: una tira
-    // más fina que dos bandas no se pinta, se queda el de fuera.
-    for (var i = 0; rect.shortestSide >= 2 * _band || i == 0; i++) {
+    // más fina que dos bandas no se pinta, se queda el de fuera. Con el ancho
+    // y el alto de verdad, no con shortestSide: ese usa el valor absoluto y,
+    // con la barra a 0×0 (el primer fotograma de algunos arranques), el
+    // rectángulo encogido se hace negativo, «crece» y el bucle no acababa
+    // (la app se quedaba en la pantalla de carga comiendo memoria).
+    bool fits() => rect.width >= 2 * _band && rect.height >= 2 * _band;
+    if (rect.width <= 0 || rect.height <= 0) return;
+    for (var i = 0; i == 0 || fits(); i++) {
       layer((i.isEven ? dual.band : dual.other).dualTint, _band);
     }
   }

@@ -600,6 +600,67 @@ void main() {
       matching: find.byIcon(Icons.link_rounded),
     );
 
+    testWidgets('sin el acceso a notificaciones, cadena rota y cómo darlo', (
+      tester,
+    ) async {
+      bridge.access = false;
+      await pumpApp(tester);
+      await tester.pump();
+      final broken = find.descendant(
+        of: find.byType(TimerButton),
+        matching: find.byIcon(Icons.link_off_rounded),
+      );
+      expect(link.needsAccess, isTrue);
+      expect(broken, findsOneWidget);
+      await tester.tap(find.byType(TimerButton));
+      await tester.pumpAndSettle();
+      expect(find.text('Companion no puede avisar'), findsOneWidget);
+      await tester.tap(find.text('Dar acceso'));
+      await tester.pumpAndSettle();
+      expect(bridge.accessOpened, 1);
+      // Al volver de darlo, el siguiente sync lo ve y quita la marca.
+      bridge.access = true;
+      await link.sync('app-resumed');
+      await tester.pumpAndSettle();
+      expect(link.needsAccess, isFalse);
+      expect(find.text('Companion no puede avisar'), findsNothing);
+      Navigator.of(tester.element(find.text('Tiempo de ronda'))).pop();
+      await tester.pumpAndSettle();
+      expect(broken, findsNothing);
+      await close(tester);
+    });
+
+    testWidgets('si se pierde el acceso en pleno torneo, también lo dice', (
+      tester,
+    ) async {
+      bridge
+        ..access = false
+        ..list.add(ev(CompanionEventKind.roundStarted, now));
+      await pumpApp(tester);
+      await tester.pump();
+      expect(link.engaged, isTrue);
+      expect(
+        find.descendant(
+          of: find.byType(TimerButton),
+          matching: find.byIcon(Icons.link_off_rounded),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.byType(TimerButton));
+      await tester.pumpAndSettle();
+      expect(find.text('Companion no puede avisar'), findsOneWidget);
+      expect(find.text('Seguir a Companion'), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('con Companion apagado no hay cadena rota', (tester) async {
+      bridge.access = false;
+      await pumpApp(tester, enabled: false);
+      await tester.pump();
+      expect(find.byIcon(Icons.link_off_rounded), findsNothing);
+      await close(tester);
+    });
+
     testWidgets('al abrir aplica lo que llegó con la app cerrada', (
       tester,
     ) async {
